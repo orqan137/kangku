@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   errorCodes,
   isErrorWithCode,
@@ -81,7 +81,7 @@ export function LectureScreen({
       item.ownerId === currentUser?.id &&
       item.materialVersionId === lecture?.activeMaterialVersionId,
   );
-  const resolvedStrokes = useMemo(
+  const strokes = useMemo(
     () =>
       resolveAnnotationStrokes(
         db.annotationOperations,
@@ -100,7 +100,7 @@ export function LectureScreen({
     lecture?.status === 'finished' ? 'finish' : 'lobby',
   );
   const [ready, setReady] = useState(false);
-  const [strokes, setStrokes] = useState<Stroke[]>(resolvedStrokes);
+  const [preview, setPreview] = useState<Stroke>();
   const [color, setColor] = useState<string>(colors.pink);
   const [size, setSize] = useState(7);
   const [memo, setMemo] = useState(existingNote?.memo ?? '');
@@ -119,8 +119,13 @@ export function LectureScreen({
   const [boardCaptureUri, setBoardCaptureUri] = useState<string>();
   const [exporting, setExporting] = useState(false);
   const [exportFeedback, setExportFeedback] = useState('');
-  const activeStrokeId = useRef<string | undefined>(undefined);
-  const strokesRef = useRef(strokes);
+  // Gesture callbacks can run before React renders the previous touch.
+  const previewRef = useRef<Stroke | undefined>(undefined);
+  const updatePreview = useCallback((stroke?: Stroke) => {
+    previewRef.current = stroke;
+    setPreview(stroke);
+  }, []);
+  const undoStrokesRef = useRef(strokes);
   const boardRef = useRef<View>(null);
   const strokesMaterialVersionRef = useRef(
     lecture?.activeMaterialVersionId,
@@ -144,16 +149,18 @@ export function LectureScreen({
       strokesMaterialVersionRef.current !==
       lecture?.activeMaterialVersionId;
     if (materialChanged) {
-      activeStrokeId.current = undefined;
+      updatePreview();
       setMemo(existingNote?.memo ?? '');
       strokesMaterialVersionRef.current =
         lecture?.activeMaterialVersionId;
-    } else if (activeStrokeId.current) {
-      return;
     }
-    strokesRef.current = resolvedStrokes;
-    setStrokes(resolvedStrokes);
-  }, [existingNote?.memo, lecture?.activeMaterialVersionId, resolvedStrokes]);
+    undoStrokesRef.current = strokes;
+  }, [
+    existingNote?.memo,
+    lecture?.activeMaterialVersionId,
+    strokes,
+    updatePreview,
+  ]);
 
   useEffect(() => {
     setPageIndex(0);
@@ -225,40 +232,20 @@ export function LectureScreen({
             drawingSurfaceRef.current,
           );
           const id = `stroke-${Date.now()}-${Math.random()}`;
-          activeStrokeId.current = id;
-          setStrokes(previous => [
-            ...previous,
-            ({
-              id,
-              color,
-              size,
-              points: [point],
-              authorId: currentUser?.id,
-              materialVersionId: lecture?.activeMaterialVersionId,
-              pageIndex,
-              createdAt: new Date().toISOString(),
-            } satisfies Stroke),
-          ]);
-          strokesRef.current = [
-            ...strokesRef.current,
-            {
-              id,
-              color,
-              size,
-              points: [point],
-              authorId: currentUser?.id,
-              materialVersionId: lecture?.activeMaterialVersionId,
-              pageIndex,
-              createdAt: new Date().toISOString(),
-            },
-          ];
+          updatePreview({
+            id,
+            color,
+            size,
+            points: [point],
+            authorId: currentUser?.id,
+            materialVersionId: lecture?.activeMaterialVersionId,
+            pageIndex,
+            createdAt: new Date().toISOString(),
+          });
         },
         onPanResponderMove: event => {
-          if (!event?.nativeEvent) {
-            return;
-          }
-          const strokeId = activeStrokeId.current;
-          if (!strokeId) {
+          const stroke = previewRef.current;
+          if (!event?.nativeEvent || !stroke) {
             return;
           }
           const point = toNormalizedPoint(
@@ -266,35 +253,26 @@ export function LectureScreen({
             event.nativeEvent.locationY,
             drawingSurfaceRef.current,
           );
-          setStrokes(previous =>
-            previous.map(stroke =>
-              stroke.id === strokeId
-                ? {...stroke, points: [...stroke.points, point]}
-                : stroke,
-            ),
-          );
-          strokesRef.current = strokesRef.current.map(stroke =>
-            stroke.id === strokeId
-              ? {...stroke, points: [...stroke.points, point]}
-              : stroke,
-          );
+          updatePreview({...stroke, points: [...stroke.points, point]});
         },
         onPanResponderRelease: () => {
-          const stroke = strokesRef.current.find(
-            item => item.id === activeStrokeId.current,
-          );
-          if (stroke && lecture?.activeMaterialVersionId && currentUser) {
+          const stroke = previewRef.current;
+          updatePreview();
+          if (
+            stroke &&
+            currentUser &&
+            lecture?.activeMaterialVersionId &&
+            stroke.materialVersionId === lecture.activeMaterialVersionId
+          ) {
+            undoStrokesRef.current = [...undoStrokesRef.current, stroke];
             void publishStroke(
               lectureId,
               lecture.activeMaterialVersionId,
               stroke,
             );
           }
-          activeStrokeId.current = undefined;
         },
-        onPanResponderTerminate: () => {
-          activeStrokeId.current = undefined;
-        },
+        onPanResponderTerminate: () => updatePreview(),
       }),
     [
       color,
@@ -304,6 +282,7 @@ export function LectureScreen({
       pageIndex,
       publishStroke,
       size,
+      updatePreview,
     ],
   );
 
@@ -331,7 +310,7 @@ export function LectureScreen({
     const result = await saveNote(
       lecture.id,
       lecture.activeMaterialVersionId,
-      strokesRef.current,
+      strokes,
       memo,
     );
     if (!silent) {
@@ -342,6 +321,7 @@ export function LectureScreen({
   };
 
   const finishClass = async () => {
+    updatePreview();
     const saved = await saveProgress(true);
     if (saved) {
       try {
@@ -425,7 +405,7 @@ export function LectureScreen({
           'base64',
         );
         pdf = await PDFDocument.load(originalPdf);
-        drawStrokesOnPdf(pdf, strokesRef.current, boardSize);
+        drawStrokesOnPdf(pdf, strokes, boardSize);
       } else {
         const imagePath = boardCaptureUri!.replace(/^file:\/\//, '');
         const imageBase64 = await ReactNativeBlobUtil.fs.readFile(
@@ -795,6 +775,7 @@ export function LectureScreen({
         title="함께 필기 중 ✏️"
         subtitle={`${lecture.title} · ${room.memberIds.length}명 접속`}
         onBack={() => {
+          updatePreview();
           void saveProgress(true);
           setMode('lobby');
         }}
@@ -902,7 +883,7 @@ export function LectureScreen({
           )}
 
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            {strokes
+            {(preview ? [...strokes, preview] : strokes)
               .filter(stroke => (stroke.pageIndex ?? 0) === pageIndex)
               .flatMap(stroke =>
                 interpolate(
@@ -1015,19 +996,21 @@ export function LectureScreen({
             </Pressable>
             <Pressable
               onPress={() => {
+                if (previewRef.current) {
+                  updatePreview();
+                  return;
+                }
                 const ownedIndex = findLastOwnedStroke(
-                  strokesRef.current,
+                  undoStrokesRef.current,
                   currentUser.id,
                 );
                 if (ownedIndex < 0) {
                   return;
                 }
-                const target = strokesRef.current[ownedIndex];
-                const next = strokesRef.current.filter(
+                const target = undoStrokesRef.current[ownedIndex];
+                undoStrokesRef.current = undoStrokesRef.current.filter(
                   (_, index) => index !== ownedIndex,
                 );
-                strokesRef.current = next;
-                setStrokes(next);
                 void deleteStroke(
                   lecture.id,
                   lecture.activeMaterialVersionId,
@@ -1039,12 +1022,8 @@ export function LectureScreen({
             </Pressable>
             <Pressable
               onPress={() => {
-                const next = strokesRef.current.filter(
-                  stroke =>
-                    stroke.authorId && stroke.authorId !== currentUser.id,
-                );
-                strokesRef.current = next;
-                setStrokes(next);
+                updatePreview();
+                undoStrokesRef.current = [];
                 void clearMyStrokes(
                   lecture.id,
                   lecture.activeMaterialVersionId,

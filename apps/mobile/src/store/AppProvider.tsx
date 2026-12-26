@@ -11,6 +11,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import {resolveAnnotationStrokes} from '../sync/annotationReducer';
 import {
   AnnotationOperation,
   ChatMessage,
@@ -748,7 +749,13 @@ export function AppProvider({children}: PropsWithChildren) {
         lectureId,
         ownerId: currentUser.id,
         materialVersionId,
-        strokes,
+        // A release or undo can reach the store before the screen rerenders.
+        strokes: resolveAnnotationStrokes(
+          current.annotationOperations,
+          lectureId,
+          materialVersionId,
+          strokes,
+        ),
         memo: memo.trim(),
         savedAt: now(),
       };
