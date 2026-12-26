@@ -78,3 +78,56 @@ test('does not mix annotations from another material version', () => {
     ).map(item => item.id),
   ).toEqual(['stroke-a']);
 });
+
+test('uses the saved note when only another lecture has history', () => {
+  const saved = [stroke('saved', 'user-a')];
+  const other = upsert('other', stroke('other', 'user-a'), 1);
+  expect(
+    resolveAnnotationStrokes([other], 'lecture-2', 'material-v1', saved),
+  ).toEqual(saved);
+});
+
+test('redelivering an upsert or clear cannot undo later edits', () => {
+  const first = upsert('op-1', stroke('stroke-a', 'user-a'), 1);
+  const clear: AnnotationOperation = {
+    ...first,
+    id: 'op-2',
+    kind: 'actor.clear',
+    clientSequence: 2,
+  };
+  const next = upsert('op-3', stroke('stroke-b', 'user-a'), 3);
+  expect(
+    resolveAnnotationStrokes(
+      [first, clear, first, next, clear],
+      'lecture-1',
+      'material-v1',
+    ).map(item => item.id),
+  ).toEqual(['stroke-b']);
+});
+
+test('replays server order before pending local operations', () => {
+  const first = {
+    ...upsert('op-1', stroke('stroke-a', 'user-a'), 1),
+    serverSequence: 1,
+  };
+  const remove: AnnotationOperation = {
+    ...first,
+    id: 'op-2',
+    kind: 'stroke.delete',
+    strokeId: 'stroke-a',
+    clientSequence: 2,
+    serverSequence: 2,
+  };
+  const pending = upsert('op-3', stroke('stroke-b', 'user-a'), 3);
+  const peer = {
+    ...upsert('op-4', stroke('stroke-c', 'user-b'), 1),
+    serverSequence: 3,
+  };
+  const history = [pending, remove, first, peer];
+  expect(
+    resolveAnnotationStrokes(history, 'lecture-1', 'material-v1').map(
+      item => item.id,
+    ),
+  ).toEqual(['stroke-c', 'stroke-b']);
+  expect(history).toEqual([pending, remove, first, peer]);
+});

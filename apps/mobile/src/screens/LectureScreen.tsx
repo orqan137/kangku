@@ -81,15 +81,17 @@ export function LectureScreen({
       item.ownerId === currentUser?.id &&
       item.materialVersionId === lecture?.activeMaterialVersionId,
   );
-  const sharedStrokes = useMemo(
+  const resolvedStrokes = useMemo(
     () =>
       resolveAnnotationStrokes(
         db.annotationOperations,
         lectureId,
         lecture?.activeMaterialVersionId ?? '',
+        existingNote?.strokes,
       ),
     [
       db.annotationOperations,
+      existingNote?.strokes,
       lecture?.activeMaterialVersionId,
       lectureId,
     ],
@@ -98,9 +100,7 @@ export function LectureScreen({
     lecture?.status === 'finished' ? 'finish' : 'lobby',
   );
   const [ready, setReady] = useState(false);
-  const [strokes, setStrokes] = useState<Stroke[]>(
-    sharedStrokes.length ? sharedStrokes : (existingNote?.strokes ?? []),
-  );
+  const [strokes, setStrokes] = useState<Stroke[]>(resolvedStrokes);
   const [color, setColor] = useState<string>(colors.pink);
   const [size, setSize] = useState(7);
   const [memo, setMemo] = useState(existingNote?.memo ?? '');
@@ -145,21 +145,15 @@ export function LectureScreen({
       lecture?.activeMaterialVersionId;
     if (materialChanged) {
       activeStrokeId.current = undefined;
+      setMemo(existingNote?.memo ?? '');
       strokesMaterialVersionRef.current =
         lecture?.activeMaterialVersionId;
     } else if (activeStrokeId.current) {
       return;
     }
-    const next = sharedStrokes.length
-      ? sharedStrokes
-      : (existingNote?.strokes ?? []);
-    strokesRef.current = next;
-    setStrokes(next);
-  }, [
-    existingNote?.strokes,
-    lecture?.activeMaterialVersionId,
-    sharedStrokes,
-  ]);
+    strokesRef.current = resolvedStrokes;
+    setStrokes(resolvedStrokes);
+  }, [existingNote?.memo, lecture?.activeMaterialVersionId, resolvedStrokes]);
 
   useEffect(() => {
     setPageIndex(0);
