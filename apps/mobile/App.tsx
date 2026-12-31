@@ -19,7 +19,12 @@ import {colors, fonts} from './src/theme';
 function KangkuApp() {
   const {ready, currentUser} = useApp();
   const [tab, setTab] = useState<MainTab>('home');
-  const [lectureId, setLectureId] = useState<string>();
+  const [lecture, setLecture] = useState<{
+    lectureId: string;
+    archivedVersionId?: string;
+  }>();
+  const openLecture = (lectureId: string, archivedVersionId?: string) =>
+    setLecture({lectureId, archivedVersionId});
 
   if (!ready) {
     return (
@@ -39,14 +44,14 @@ function KangkuApp() {
     );
   }
 
-  if (lectureId) {
+  if (lecture) {
     return (
       <SafeAreaView style={styles.safe}>
         <LectureScreen
-          lectureId={lectureId}
-          onBack={() => setLectureId(undefined)}
+          {...lecture}
+          onBack={() => setLecture(undefined)}
           onContinueStudy={() => {
-            setLectureId(undefined);
+            setLecture(undefined);
             setTab('study');
           }}
         />
@@ -55,7 +60,7 @@ function KangkuApp() {
   }
 
   const openTab = (next: MainTab) => {
-    setLectureId(undefined);
+    setLecture(undefined);
     setTab(next);
   };
 
@@ -67,18 +72,18 @@ function KangkuApp() {
             onOpenClasses={() => openTab('classes')}
             onOpenStudy={() => openTab('study')}
             onOpenMy={() => openTab('my')}
-            onOpenLecture={setLectureId}
+            onOpenLecture={openLecture}
           />
         ) : null}
         {tab === 'classes' ? (
-          <ClassesScreen onOpenLecture={setLectureId} />
+          <ClassesScreen onOpenLecture={openLecture} />
         ) : null}
         {tab === 'study' ? <StudyScreen /> : null}
         {tab === 'my' ? (
           <MyScreen
             onOpenClasses={() => openTab('classes')}
             onOpenStudy={() => openTab('study')}
-            onOpenLecture={setLectureId}
+            onOpenLecture={openLecture}
           />
         ) : null}
         <BottomNav active={tab} onChange={openTab} />

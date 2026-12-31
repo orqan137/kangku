@@ -37,7 +37,7 @@ export function MyScreen({
 }: {
   onOpenClasses: () => void;
   onOpenStudy: () => void;
-  onOpenLecture: (lectureId: string) => void;
+  onOpenLecture: (lectureId: string, archivedVersionId?: string) => void;
 }) {
   const {
     currentUser,
@@ -665,12 +665,20 @@ export function MyScreen({
         {myNotes.length ? (
           myNotes.map(note => {
             const lecture = db.lectures.find(item => item.id === note.lectureId);
+            const material = lecture?.materialVersions.find(
+              version => version.id === note.materialVersionId,
+            );
+            const archived =
+              note.materialVersionId !== lecture?.activeMaterialVersionId;
             return (
               <Pressable
                 key={note.id}
                 onPress={() => {
                   setNotesOpen(false);
-                  onOpenLecture(note.lectureId);
+                  onOpenLecture(
+                    note.lectureId,
+                    archived ? note.materialVersionId : undefined,
+                  );
                 }}>
                 <Card style={styles.noteCard}>
                   <View style={styles.noteIcon}>
@@ -683,6 +691,8 @@ export function MyScreen({
                     <AppText style={styles.noteMeta}>
                       펜 {note.strokes.length}개 ·{' '}
                       {new Date(note.savedAt).toLocaleDateString('ko-KR')}
+                      {material ? ` · v${material.version}` : ''}
+                      {archived ? ' 🔒' : ''}
                     </AppText>
                   </View>
                   <AppText style={styles.noteArrow}>›</AppText>

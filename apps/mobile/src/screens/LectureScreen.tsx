@@ -54,10 +54,12 @@ type DrawingSurface = {
 
 export function LectureScreen({
   lectureId,
+  archivedVersionId,
   onBack,
   onContinueStudy,
 }: {
   lectureId: string;
+  archivedVersionId?: string;
   onBack: () => void;
   onContinueStudy: () => void;
 }) {
@@ -75,26 +77,23 @@ export function LectureScreen({
   } = useApp();
   const lecture = db.lectures.find(item => item.id === lectureId);
   const room = db.rooms.find(item => item.id === lecture?.roomId);
+  const archived = archivedVersionId !== undefined;
+  const versionId = archivedVersionId ?? lecture?.activeMaterialVersionId;
   const existingNote = db.notes.find(
     item =>
       item.lectureId === lectureId &&
       item.ownerId === currentUser?.id &&
-      item.materialVersionId === lecture?.activeMaterialVersionId,
+      item.materialVersionId === versionId,
   );
   const strokes = useMemo(
     () =>
       resolveAnnotationStrokes(
         db.annotationOperations,
         lectureId,
-        lecture?.activeMaterialVersionId ?? '',
+        versionId ?? '',
         existingNote?.strokes,
       ),
-    [
-      db.annotationOperations,
-      existingNote?.strokes,
-      lecture?.activeMaterialVersionId,
-      lectureId,
-    ],
+    [db.annotationOperations, existingNote?.strokes, versionId, lectureId],
   );
   const [mode, setMode] = useState<Mode>(
     lecture?.status === 'finished' ? 'finish' : 'lobby',
@@ -113,6 +112,7 @@ export function LectureScreen({
   const [pageIndex, setPageIndex] = useState(0);
   const [pageCount, setPageCount] = useState(1);
   const [pdfPageCountKnown, setPdfPageCountKnown] = useState(false);
+  const [loadedPage, setLoadedPage] = useState<number>();
   const [pdfError, setPdfError] = useState('');
   const [boardSize, setBoardSize] = useState({width: 1, height: 1});
   const [pdfAspectRatio, setPdfAspectRatio] = useState(1 / 1.4142);
@@ -127,15 +127,18 @@ export function LectureScreen({
   }, []);
   const undoStrokesRef = useRef(strokes);
   const boardRef = useRef<View>(null);
-  const strokesMaterialVersionRef = useRef(
-    lecture?.activeMaterialVersionId,
-  );
-  const activeMaterial = lecture?.materialVersions.find(
-    material => material.id === lecture.activeMaterialVersionId,
-  );
+  const strokesMaterialVersionRef = useRef(versionId);
+  // Resolve access before reading a local file. Never substitute the latest
+  // document for a missing archive, even when both filenames are identical.
+  const canReadArchive =
+    currentUser && existingNote && room?.memberIds.includes(currentUser.id);
+  const selectedMaterial =
+    !archived || canReadArchive
+      ? lecture?.materialVersions.find(material => material.id === versionId)
+      : undefined;
   const rendersUploadedPdf =
-    Boolean(activeMaterial?.uri) &&
-    !activeMaterial?.uri.startsWith('demo://');
+    Boolean(selectedMaterial?.uri) &&
+    !selectedMaterial?.uri.startsWith('demo://');
   const drawingSurface = getDrawingSurface(
     boardSize,
     pdfAspectRatio,
@@ -145,31 +148,23 @@ export function LectureScreen({
   drawingSurfaceRef.current = drawingSurface;
 
   useEffect(() => {
-    const materialChanged =
-      strokesMaterialVersionRef.current !==
-      lecture?.activeMaterialVersionId;
-    if (materialChanged) {
+    if (strokesMaterialVersionRef.current !== versionId) {
       updatePreview();
       setMemo(existingNote?.memo ?? '');
-      strokesMaterialVersionRef.current =
-        lecture?.activeMaterialVersionId;
+      strokesMaterialVersionRef.current = versionId;
     }
     undoStrokesRef.current = strokes;
-  }, [
-    existingNote?.memo,
-    lecture?.activeMaterialVersionId,
-    strokes,
-    updatePreview,
-  ]);
+  }, [existingNote?.memo, versionId, strokes, updatePreview]);
 
   useEffect(() => {
     setPageIndex(0);
+    setLoadedPage(undefined);
     setPageCount(1);
     setPdfPageCountKnown(false);
     setPdfError('');
     setPdfAspectRatio(1 / 1.4142);
 
-    if (!rendersUploadedPdf || !activeMaterial) {
+    if (!rendersUploadedPdf || !selectedMaterial) {
       return;
     }
 
@@ -177,7 +172,7 @@ export function LectureScreen({
     const inspectPdf = async () => {
       try {
         const materialPath = decodeURI(
-          activeMaterial.uri.replace(/^file:\/\//, ''),
+          selectedMaterial.uri.replace(/^file:\/\//, ''),
         );
         const originalPdf = await ReactNativeBlobUtil.fs.readFile(
           materialPath,
@@ -201,11 +196,7 @@ export function LectureScreen({
     return () => {
       cancelled = true;
     };
-  }, [
-    activeMaterial,
-    lecture?.activeMaterialVersionId,
-    rendersUploadedPdf,
-  ]);
+  }, [selectedMaterial, rendersUploadedPdf]);
 
   const handleBoardLayout = (event: LayoutChangeEvent) => {
     const next = {
@@ -286,7 +277,12 @@ export function LectureScreen({
     ],
   );
 
-  if (!currentUser || !lecture || !room) {
+  if (
+    !currentUser ||
+    !lecture ||
+    !room ||
+    (archived && !selectedMaterial?.uri)
+  ) {
     return (
       <View style={styles.page}>
         <BackHeader title="수업을 찾을 수 없어요" onBack={onBack} />
@@ -396,9 +392,9 @@ export function LectureScreen({
     setExportFeedback('');
     try {
       let pdf: PDFDocument;
-      if (rendersUploadedPdf && activeMaterial) {
+      if (rendersUploadedPdf && selectedMaterial) {
         const materialPath = decodeURI(
-          activeMaterial.uri.replace(/^file:\/\//, ''),
+          selectedMaterial.uri.replace(/^file:\/\//, ''),
         );
         const originalPdf = await ReactNativeBlobUtil.fs.readFile(
           materialPath,
@@ -484,7 +480,7 @@ export function LectureScreen({
     }
   };
 
-  if (mode === 'lobby') {
+  if (!archived && mode === 'lobby') {
     return (
       <View style={styles.page}>
         <BackHeader
@@ -662,7 +658,7 @@ export function LectureScreen({
     );
   }
 
-  if (mode === 'finish') {
+  if (!archived && mode === 'finish') {
     return (
       <View style={styles.finishPage}>
         <BackHeader title="수업 기록" onBack={onBack} />
@@ -767,10 +763,14 @@ export function LectureScreen({
     );
   }
 
-  const chatMessages = db.chats.filter(item => item.lectureId === lecture.id);
-
-  return (
-    <View style={styles.boardPage}>
+  const header =
+    archived ? (
+      <BackHeader
+        title={lecture.subject}
+        subtitle={`🔒 v${selectedMaterial?.version} · ${selectedMaterial?.name}`}
+        onBack={onBack}
+      />
+    ) : (
       <BackHeader
         title="함께 필기 중 ✏️"
         subtitle={`${lecture.title} · ${room.memberIds.length}명 접속`}
@@ -785,8 +785,18 @@ export function LectureScreen({
           </Pressable>
         }
       />
+    );
 
-      <View style={styles.boardBody}>
+  const boardStrokes = archived
+    ? strokes.filter(stroke =>
+        !stroke.materialVersionId || stroke.materialVersionId === versionId,
+      )
+    : preview ? [...strokes, preview] : strokes;
+  const waitingForArchive =
+    archived && rendersUploadedPdf && (pdfError || loadedPage !== pageIndex);
+  const renderBoard = () => {
+    return (
+      <>
         <View
           ref={boardRef}
           collapsable={false}
@@ -796,13 +806,13 @@ export function LectureScreen({
             rendersUploadedPdf && styles.uploadedPdfPaper,
             shadow,
           ]}
-          {...panResponder.panHandlers}>
-          {rendersUploadedPdf && activeMaterial ? (
+          {...(archived ? {} : panResponder.panHandlers)}>
+          {rendersUploadedPdf && selectedMaterial ? (
             <>
               {pdfPageCountKnown ? (
                 <Pdf
-                  key={`${activeMaterial.id}-${pageIndex}`}
-                  source={{uri: activeMaterial.uri}}
+                  key={`${selectedMaterial.id}-${pageIndex}`}
+                  source={{uri: selectedMaterial.uri}}
                   page={pageIndex + 1}
                   singlePage
                   scrollEnabled={false}
@@ -817,6 +827,9 @@ export function LectureScreen({
                       setPdfAspectRatio(
                         sizeValue.width / sizeValue.height,
                       );
+                    }
+                    if (archived) {
+                      setLoadedPage(pageIndex);
                     }
                     setPdfError('');
                   }}
@@ -883,7 +896,7 @@ export function LectureScreen({
           )}
 
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            {(preview ? [...strokes, preview] : strokes)
+            {!waitingForArchive && boardStrokes
               .filter(stroke => (stroke.pageIndex ?? 0) === pageIndex)
               .flatMap(stroke =>
                 interpolate(
@@ -910,19 +923,24 @@ export function LectureScreen({
               )}
           </View>
 
-          <View pointerEvents="none" style={styles.collaboratorCursor}>
-            <View style={styles.cursorDot} />
-            <AppText style={styles.cursorName}>
-              {findUser(room.ownerId)?.displayName}
-            </AppText>
-          </View>
+          {!archived ? (
+            <View pointerEvents="none" style={styles.collaboratorCursor}>
+              <View style={styles.cursorDot} />
+              <AppText style={styles.cursorName}>
+                {findUser(room.ownerId)?.displayName}
+              </AppText>
+            </View>
+          ) : null}
         </View>
 
         {rendersUploadedPdf ? (
           <View style={styles.pageNavigator}>
             <Pressable
               disabled={!pdfPageCountKnown || pageIndex === 0}
-              onPress={() => setPageIndex(value => Math.max(0, value - 1))}
+              onPress={() => {
+                setLoadedPage(undefined);
+                setPageIndex(value => Math.max(0, value - 1));
+              }}
               style={[
                 styles.pageButton,
                 (!pdfPageCountKnown || pageIndex === 0) &&
@@ -939,9 +957,10 @@ export function LectureScreen({
               disabled={
                 !pdfPageCountKnown || pageIndex >= pageCount - 1
               }
-              onPress={() =>
-                setPageIndex(value => Math.min(pageCount - 1, value + 1))
-              }
+              onPress={() => {
+                setLoadedPage(undefined);
+                setPageIndex(value => Math.min(pageCount - 1, value + 1));
+              }}
               style={[
                 styles.pageButton,
                 (!pdfPageCountKnown || pageIndex >= pageCount - 1) &&
@@ -951,7 +970,32 @@ export function LectureScreen({
             </Pressable>
           </View>
         ) : null}
+      </>
+    );
+  };
 
+  if (archived) {
+    return (
+      <View style={styles.boardPage}>
+        {header}
+        <View style={styles.boardBody}>
+          {renderBoard()}
+          {existingNote?.memo ? (
+            <ScrollView style={styles.archiveMemo}>
+              <AppText>{existingNote.memo}</AppText>
+            </ScrollView>
+          ) : null}
+        </View>
+      </View>
+    );
+  }
+
+  const chatMessages = db.chats.filter(item => item.lectureId === lecture.id);
+  return (
+    <View style={styles.boardPage}>
+      {header}
+      <View style={styles.boardBody}>
+        {renderBoard()}
         <View style={[styles.toolbar, softShadow]}>
           <View style={styles.palette}>
             {PALETTE.map(item => (
@@ -1751,6 +1795,12 @@ const styles = StyleSheet.create({
     backgroundColor: colors.ink,
     color: colors.white,
     fontSize: 11,
+  },
+  archiveMemo: {
+    flexGrow: 0,
+    maxHeight: 112,
+    marginTop: 10,
+    paddingHorizontal: 12,
   },
   memoField: {
     marginTop: 8,
